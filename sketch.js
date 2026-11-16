@@ -1,358 +1,295 @@
-//CARESTIE NEL MONDO
-// VARIABILI
-let tabella;                 // il file CSV
-let errore = "";             // messaggio se il file non si apre
-let righe = [];              // tutte le righe, una per evento
-let visibili = [];           // le righe del continente scelto
-let minMorti, maxMorti;      // il numero di morti più piccolo e più grande
-let piuGrave;                // la riga con più morti
-let scelto;                  // pagina dettaglio: la riga da mostrare
-let posto;                   // pagina dettaglio: posto in classifica
-let cerchi = [];             // pagina insieme: dove sta ogni cerchio
-let grandezzaMax = 10;       // dimensione massima dei cerchi
-let sotto = null;            // il cerchio sotto il mouse
+// CARESTIE NEL MONDO: 1 cerchio = 1 evento del dataset.
+// Area = morti stimati (midpoint). Colore = stessa misura. Posizione = ordine di gravità.
 
-// Dal nome della pagina e dall'indirizzo
-let pagina = document.body.dataset.pagina;
-let parametri = new URLSearchParams(window.location.search);
-let filtro = parametri.get("continente") || "tutti";
-let numeroRiga = parseInt(parametri.get("riga")) || 1;
+const DIAMETRO_MIN = 6;
+const DIAMETRO_MAX = 60;
+const COLORE_BASSO = [255, 214, 102];   // giallo: meno morti
+const COLORE_ALTO = [178, 24, 43];      // rosso: più morti
+const RIFERIMENTI = [100000, 1000000, 10000000];
 
-// Anni della traccia (dal 1846 al 2011)
-let primoAnno = 1846;
-let ultimoAnno = 2011;
+let eventi = [];
+let minM = 0, maxM = 0;
+let annoMin = 0, annoMax = 0;
+let hovered = null;
+let selected = null;
 
-
-//CARICO IL FILE
-function preload() {
-  tabella = loadTable("assets/famines.csv", "csv", "header")
-}
-// PREPARO TUTTO
+// ---------- AVVIO ----------
 function setup() {
   createCanvas(windowWidth, windowHeight);
-  if (errore !== "") return;
+  eventi = caricaEventi(FAMINE_CSV);
+  preparaScala();
+  disponiCerchi();
+  document.getElementById('close-btn').addEventListener('click', chiudiCard);
+}
 
-  //Leggo ogni riga del file e la salvo come un insieme di dati
-  for (let i = 0; i < tabella.getRowCount(); i++) {
-    let r = tabella.getRow(i);
-    righe.push({
-      riga: i + 1,
-      paese: r.getString("Country"),
-      continente: r.getString("continent"),
-      periodo: r.getString("Year"),
-      inizio: Number(r.getString("start")),
-      fine: Number(r.getString("end")),
-      durata: Number(r.getString("duration")),
-      morti: Number(r.getString("Excess Mortality midpoint")),
-      minimo: Number(r.getString("Excess Mortality lower")),    // NaN se nel file c'è "-"
-      massimo: Number(r.getString("Excess Mortality upper")),
-      fonte: r.getString("Source")
-    });
-  }
+// ---------- DATI ----------
+function caricaEventi(testo) {
+  return parseCSV(testo)
+    .map(r => ({
+      paese: r['Country'] || 'Sconosciuto',
+      continente: r['continent'] || '',
+      periodo: r['Year'] || '',
+      inizio: numero(r['start']),
+      fine: numero(r['end']),
+      durata: numero(r['duration']),
+      mortalita: numero(r['Excess Mortality midpoint']),
+      minimo: numero(r['Excess Mortality lower']),
+      massimo: numero(r['Excess Mortality upper']),
+      fonte: r['Source'] || '',
+      x: 0, y: 0, diametro: 0
+    }))
+    .filter(e => e.mortalita !== null && e.mortalita > 0)
+    .sort((a, b) => b.mortalita - a.mortalita); // dal più grave al meno grave
+}
 
-  //Trovo il numero di morti più piccolo e più grande
-  minMorti = righe[0].morti;
-  maxMorti = righe[0].morti;
-  piuGrave = righe[0];
-  for (let i = 0; i < righe.length; i++) {
-    if (righe[i].morti < minMorti) minMorti = righe[i].morti;
-    if (righe[i].morti > maxMorti) {
-      maxMorti = righe[i].morti;
-      piuGrave = righe[i];
+function preparaScala() {
+  const m = eventi.map(e => e.mortalita);
+  minM = Math.min(...m);
+  maxM = Math.max(...m);
+  const anni = eventi.flatMap(e => [e.inizio, e.fine]).filter(a => a !== null);
+  annoMin = Math.min(...anni);
+  annoMax = Math.max(...anni);
+  for (const e of eventi) e.diametro = diametro(e.mortalita);
+}
+
+// "-" o campo vuoto diventano null
+function numero(s) {
+  if (s === undefined || s === null) return null;
+  const t = String(s).trim();
+  if (t === '' || t === '-') return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
+
+// ---------- SCALA (radice quadrata: l'area cresce con i morti) ----------
+function posizioneScala(valore) {
+  const lo = Math.sqrt(minM), hi = Math.sqrt(maxM);
+  if (hi <= lo) return 0;
+  return Math.min(1, Math.max(0, (Math.sqrt(valore) - lo) / (hi - lo)));
+}
+
+function valoreDaPosizione(t) {
+  const lo = Math.sqrt(minM), hi = Math.sqrt(maxM);
+  return Math.pow(lo + t * (hi - lo), 2);
+}
+
+function diametro(valore) {
+  return DIAMETRO_MIN + posizioneScala(valore) * (DIAMETRO_MAX - DIAMETRO_MIN);
+}
+
+function colore(valore) {
+  const t = posizioneScala(valore);
+  return [0, 1, 2].map(i => lerp(COLORE_BASSO[i], COLORE_ALTO[i], t));
+}
+
+// ---------- POSIZIONI SENZA SOVRAPPOSIZIONI ----------
+// Ogni cerchio parte dal suo angolo sulla circonferenza (dall'alto, in senso orario).
+// Se lo spazio è occupato, si allontana dal centro finché trova un posto libero.
+function disponiCerchi() {
+  const R = Math.min(width, height) * 0.36;
+  const cx = width / 2 + 110;
+  const cy = height / 2;
+  const posati = [];
+
+  eventi.forEach((e, i) => {
+    const angolo = (i / eventi.length) * Math.PI * 2 - Math.PI / 2;
+    const p = cercaSpazio(cx, cy, R, angolo, e.diametro, posati);
+    e.x = p.x;
+    e.y = p.y;
+    posati.push(e);
+  });
+}
+
+function cercaSpazio(cx, cy, R, angolo, d, posati) {
+  for (let r = R; r < R + 1000; r += 2) {
+    const passo = 2 / r;
+    for (let j = 0; j <= 200; j++) {
+      for (const verso of (j === 0 ? [1] : [1, -1])) {
+        const a = angolo + verso * j * passo;
+        const x = cx + Math.cos(a) * r;
+        const y = cy + Math.sin(a) * r;
+        if (libero(x, y, d, posati)) return { x: x, y: y };
+      }
     }
   }
-
-  // Scelgo le righe del continente indicato nell'indirizzo
-  for (let i = 0; i < righe.length; i++) {
-    if (filtro === "tutti" || righe[i].continente === filtro) {
-      visibili.push(righe[i]);
-    }
-  }
-
-  //Preparo la pagina che è aperta
-  if (pagina === "insieme") {
-    creaGriglia();
-    let pulsante = document.querySelector('#filtri a[data-c="' + filtro + '"]');
-    if (pulsante) pulsante.classList.add("attivo");
-  } else {
-    preparaDettaglio();
-  }
+  return { x: cx + R, y: cy };
 }
 
-// Metto i cerchi in una griglia, dal più grave al meno grave
-function creaGriglia() {
-  // Copio la lista e la ordino, così non cambio l'ordine originale
-  let lista = visibili.slice();
-  lista.sort(function (a, b) { return b.morti - a.morti; });
-
-  let margine = 24;
-  let inizioY = 190;
-  let larghezza = width - 2 * margine;
-  let altezza = height - inizioY - 70;
-
-  let colonne = Math.ceil(Math.sqrt(lista.length * larghezza / altezza));
-  let righeGriglia = Math.ceil(lista.length / colonne);
-  let lato = Math.min(larghezza / colonne, altezza / righeGriglia, 170);
-  let x0 = margine + (larghezza - colonne * lato) / 2;
-
-  grandezzaMax = lato * 0.2;
-  cerchi = [];
-  for (let i = 0; i < lista.length; i++) {
-    let colonna = i % colonne;
-    let riga = Math.floor(i / colonne);
-    cerchi.push({
-      dati: lista[i],
-      x: x0 + colonna * lato + lato / 2,
-      y: inizioY + riga * lato + lato / 2
-    });
+function libero(x, y, d, posati) {
+  for (const p of posati) {
+    const minima = (d + p.diametro) / 2 + 4;
+    if (Math.hypot(x - p.x, y - p.y) < minima) return false;
   }
+  return true;
 }
 
-// Preparo i valori del pannello e i pulsanti della pagina dettaglio
-function preparaDettaglio() {
-  scelto = righe[numeroRiga - 1];
-
-  // Posto in classifica: 1 + quanti hanno più morti
-  posto = 1;
-  for (let i = 0; i < righe.length; i++) {
-    if (righe[i].morti > scelto.morti) posto = posto + 1;
-  }
-
-  // Scrivo ogni valore nel suo spazio del pannello (dettaglio.html)
-  let nomi = { africa: "Africa", asia: "Asia", europe: "Europa", america: "America" };
-  document.getElementById("d-riga").textContent = scelto.riga;
-  document.getElementById("d-totale").textContent = righe.length;
-  document.getElementById("d-posto").textContent = posto;
-  document.getElementById("d-paese").textContent = scelto.paese;
-  document.getElementById("d-periodo").textContent = scelto.periodo;
-  document.getElementById("d-continente").textContent = nomi[scelto.continente] || scelto.continente;
-  document.getElementById("d-morti").textContent = scelto.morti.toLocaleString("it-IT");
-  document.getElementById("d-intervallo").textContent =
-    (isNaN(scelto.minimo) ? "n.d." : scelto.minimo.toLocaleString("it-IT")) + " – " +
-    (isNaN(scelto.massimo) ? "n.d." : scelto.massimo.toLocaleString("it-IT"));
-  document.getElementById("d-inizio").textContent = scelto.inizio;
-  document.getElementById("d-durata").textContent = scelto.durata + " anni";
-  document.getElementById("d-fonte").textContent = scelto.fonte;
-
-  // Pulsanti: torna all'insieme, riga prima e riga dopo nel filtro
-  document.getElementById("link-indietro").href = "index.html?continente=" + filtro;
-  let posFiltro = visibili.indexOf(scelto);
-  let prima = visibili[posFiltro - 1];
-  let dopo = visibili[posFiltro + 1];
-  if (prima) document.getElementById("link-prec").href = "dettaglio.html?riga=" + prima.riga + "&continente=" + filtro;
-  else document.getElementById("link-prec").style.display = "none";
-  if (dopo) document.getElementById("link-succ").href = "dettaglio.html?riga=" + dopo.riga + "&continente=" + filtro;
-  else document.getElementById("link-succ").style.display = "none";
-}
-
-
-//CALCOLI DI COLORE E GRANDEZZA
-// Da 0 (pochi morti) a 1 (tanti morti). Uso la radice quadrata,
-// così l'AREA del cerchio cresce come il numero di morti.
-function grandezza(morti) {
-  let t = (Math.sqrt(morti) - Math.sqrt(minMorti)) / (Math.sqrt(maxMorti) - Math.sqrt(minMorti));
-  return constrain(t, 0, 1);
-}
-
-// Colore: dal giallo al rosso, secondo la grandezza
-function coloreDi(morti) {
-  let t = grandezza(morti);
-  return [lerp(255, 178, t), lerp(214, 24, t), lerp(102, 43, t)];
-}
-
-// DISEGNO DI UN CERCHIO
-// d = i dati, (x, y) = centro, grande = dimensione massima
-// evidenza = bordo bianco, scriviAnni = scrive gli anni (solo dettaglio)
-function disegnaCerchio(d, x, y, grande, evidenza, scriviAnni) {
-  let raggioTraccia = grande * 1.3 + 4;
-
-  // 1. Cerchio grigio: il tempo
-  noFill();
-  stroke(55, 55, 70);
-  strokeWeight(1);
-  circle(x, y, raggioTraccia * 2);
-
-  // 2. Arco arancio: parte dall'anno di inizio, lungo quanto la durata
-  let partenza = -PI / 2 + (d.inizio - primoAnno) / (ultimoAnno - primoAnno) * TWO_PI;
-  let lunghezza = d.durata / (ultimoAnno - primoAnno) * TWO_PI;
-  stroke(255, 122, 69);
-  strokeWeight(max(2, grande * 0.12));
-  arc(x, y, raggioTraccia * 2, raggioTraccia * 2, partenza, partenza + lunghezza);
-
-  // 3. Disco pieno: i morti (colore e grandezza)
-  let colore = coloreDi(d.morti);
-  let raggioDisco = grande * (0.15 + 0.85 * grandezza(d.morti));
-  fill(colore[0], colore[1], colore[2]);
-  stroke(evidenza ? 255 : 30);
-  strokeWeight(evidenza ? 2 : 1);
-  circle(x, y, raggioDisco * 2);
-
-  // 4. Anelli sottili: minimo e massimo (se ci sono)
-  noFill();
-  stroke(150, 150, 170);
-  strokeWeight(1);
-  if (!isNaN(d.minimo)) {
-    circle(x, y, grande * (0.15 + 0.85 * grandezza(d.minimo)) * 2);
-  }
-  if (!isNaN(d.massimo)) {
-    circle(x, y, grande * (0.15 + 0.85 * grandezza(d.massimo)) * 2);
-  }
-
-  // 5. Anni scritti attorno al cerchio (solo nel dettaglio)
-  if (scriviAnni) {
-    noStroke();
-    fill(120);
-    textSize(10);
-    textAlign(CENTER, CENTER);
-    let anni = [1850, 1900, 1950, 2000];
-    for (let i = 0; i < anni.length; i++) {
-      let a = -PI / 2 + (anni[i] - primoAnno) / (ultimoAnno - primoAnno) * TWO_PI;
-      text(anni[i], x + cos(a) * (raggioTraccia + 12), y + sin(a) * (raggioTraccia + 12));
-    }
-  }
-}
-//DISEGNO
+// ---------- DISEGNO ----------
 function draw() {
   background(16, 16, 20);
-
-  // Se il file non si è aperto, mostro solo l'errore
-  if (errore !== "") {
-    fill(255, 150, 120);
-    textSize(16);
-    textAlign(CENTER, CENTER);
-    text(errore, width / 2, height / 2);
-    return;
+  for (const e of eventi) {
+    if (e !== hovered && e !== selected) disegna(e, false);
   }
-
-  if (pagina === "insieme") {
-    // --- Titolo e spiegazione ---
-    noStroke();
-    textAlign(LEFT, TOP);
-    fill(255);
-    textSize(20);
-    textStyle(BOLD);
-    text("CARESTIE NEL MONDO · visione d'insieme", 24, 18);
-
-    textStyle(NORMAL);
-    fill(170);
-    textSize(12);
-    text(cerchi.length + " eventi · clic su un glifo per il dettaglio", 24, 46);
-
-    fill(210);
-    text("Disco e colore: morti stimati, stessa scala per tutti i glifi", 24, 80);
-    text("Anelli sottili: minimo e massimo della stima", 24, 98);
-    fill(255, 122, 69);
-    text("Arco arancio: inizio (angolo) e durata (lunghezza) sulla traccia 1846–2011", 24, 116);
-
-    // --- Barra dei colori in alto a destra ---
-    let barraX = width - 300;
-    let barraY = 40;
-    for (let i = 0; i < 252; i++) {
-      let t = i / 251;
-      let morti = sq(sqrt(minMorti) + t * (sqrt(maxMorti) - sqrt(minMorti)));
-      let colore = coloreDi(morti);
-      fill(colore[0], colore[1], colore[2]);
-      rect(barraX + i, barraY, 1, 12);
-    }
-    fill(180);
-    textSize(10);
-    textAlign(LEFT, TOP);
-    text(minMorti.toLocaleString("it-IT"), barraX, barraY + 18);
-    textAlign(RIGHT, TOP);
-    text(maxMorti.toLocaleString("it-IT"), barraX + 252, barraY + 18);
-    textAlign(LEFT, TOP);
-    text("morti stimati (scala radice quadrata)", barraX, barraY - 16);
-
-    // --- Tutti i cerchi, con il nome sotto ---
-    for (let i = 0; i < cerchi.length; i++) {
-      let c = cerchi[i];
-      let evidenziato = (c === sotto);
-      disegnaCerchio(c.dati, c.x, c.y, grandezzaMax, evidenziato, false);
-
-      let nome = c.dati.paese;
-      if (nome.length > 15) nome = nome.slice(0, 14) + "…";
-      noStroke();
-      fill(evidenziato ? 255 : 150);
-      textSize(10);
-      textAlign(CENTER, TOP);
-      text(c.dati.riga + ". " + nome, c.x, c.y + grandezzaMax * 1.3 + 12);
-    }
-  } else {
-    // --- Due cerchi con la stessa grandezza, uno accanto all'altro ---
-    let area = width - 380;   // lo spazio a sinistra del pannello
-    let grande = min((area / 2) / 2.9, height * 0.28);
-    let cy = height / 2 - 10;
-    let xA = area * 0.25 + 40;
-    let xB = area * 0.75 + 40;
-    disegnaCerchio(scelto, xA, cy, grande, true, true);
-    disegnaCerchio(piuGrave, xB, cy, grande, false, true);
-
-    // --- Scritte sotto i cerchi ---
-    let yScritte = cy + grande * 1.3 + 38;
-    noStroke();
-    textAlign(CENTER, TOP);
-    fill(255);
-    textSize(16);
-    textStyle(BOLD);
-    text(scelto.paese, xA, yScritte);
-
-    textStyle(NORMAL);
-    fill(160);
-    textSize(12);
-    text(scelto.periodo + " · " + scelto.morti.toLocaleString("it-IT") + " morti stimati", xA, yScritte + 22);
-
-    fill(150);
-    text("Riferimento: evento più grave del dataset", xB, yScritte);
-    fill(120);
-    textSize(11);
-    text(piuGrave.paese + " · " + piuGrave.periodo, xB, yScritte + 20);
-
-    fill(110);
-    textAlign(CENTER, BOTTOM);
-    text("I due glifi usano la stessa scala: si confrontano direttamente.", width / 2 - 190, height - 24);
-  }
+  if (selected && selected !== hovered) disegna(selected, true);
+  if (hovered) disegna(hovered, true);
+  disegnaLegenda();
 }
 
+function disegna(e, evidenziato) {
+  fill(...colore(e.mortalita));
+  stroke(evidenziato ? 255 : 40);
+  strokeWeight(evidenziato ? 2 : 1);
+  circle(e.x, e.y, e.diametro);
+}
 
-// ---------- 7. MOUSE ----------
-// Il mouse passa sopra un cerchio: compare il nome (solo pagina insieme)
+function disegnaLegenda() {
+  const x = 30, y = 30, w = 290, h = 340;
+  push();
+  fill(24, 24, 32);
+  stroke(40, 40, 55);
+  rect(x, y, w, h, 6);
+  noStroke();
+  textAlign(LEFT, TOP);
+
+  fill(255);
+  textSize(15);
+  textStyle(BOLD);
+  text('CARESTIE NEL MONDO', x + 16, y + 14);
+  textStyle(NORMAL);
+  fill(160);
+  textSize(11);
+  text(`${eventi.length} eventi · ${annoMin}–${annoMax} · morti stimati`, x + 16, y + 36);
+
+  fill(255, 122, 69);
+  textStyle(BOLD);
+  text('COME LEGGERE', x + 16, y + 64);
+  textStyle(NORMAL);
+  fill(190);
+  textSize(12);
+  text('• Area: numero di morti stimati', x + 16, y + 84);
+  text('• Colore: stessa misura, giallo → rosso', x + 16, y + 102);
+  text('• Posizione: dal più grave, in senso orario', x + 16, y + 120);
+
+  fill(255, 122, 69);
+  textStyle(BOLD);
+  text('DIMENSIONE', x + 16, y + 150);
+  textStyle(NORMAL);
+  RIFERIMENTI.forEach((v, i) => {
+    const cx = x + 50 + i * 90;
+    const cy = y + 200;
+    noFill();
+    stroke(255, 122, 69);
+    circle(cx, cy, diametro(v));
+    noStroke();
+    fill(180);
+    textSize(10);
+    textAlign(CENTER, TOP);
+    text(formatta(v), cx, y + 232);
+    textAlign(LEFT, TOP);
+  });
+
+  fill(255, 122, 69);
+  textStyle(BOLD);
+  textSize(11);
+  text('COLORE', x + 16, y + 258);
+  textStyle(NORMAL);
+  noStroke();
+  for (let i = 0; i < 258; i++) {
+    fill(...colore(valoreDaPosizione(i / 257)));
+    rect(x + 16 + i, y + 276, 1, 12);
+  }
+  fill(180);
+  textSize(10);
+  text(formatta(minM), x + 16, y + 294);
+  textAlign(RIGHT, TOP);
+  text(formatta(maxM), x + 274, y + 294);
+
+  fill(120);
+  textAlign(LEFT, TOP);
+  text('Passa il mouse per il nome, clicca per i dettagli.', x + 16, y + h - 26);
+  pop();
+}
+
+function formatta(n) {
+  return n === null || n === undefined ? 'n.d.' : n.toLocaleString('it-IT');
+}
+
+// ---------- INTERAZIONE ----------
 function mouseMoved() {
-  if (pagina !== "insieme") return;
-
-  sotto = null;
-  for (let i = 0; i < cerchi.length; i++) {
-    let distanza = dist(mouseX, mouseY, cerchi[i].x, cerchi[i].y);
-    if (distanza < grandezzaMax * 1.3 + 6) {
-      sotto = cerchi[i];
+  hovered = null;
+  for (const e of eventi) {
+    if (dist(mouseX, mouseY, e.x, e.y) < e.diametro / 2 + 4) {
+      hovered = e;
       break;
     }
   }
-
-  let tooltip = document.getElementById("tooltip");
-  if (sotto) {
-    cursor("pointer");
-    tooltip.style.display = "block";
-    tooltip.style.left = (mouseX + 14) + "px";
-    tooltip.style.top = (mouseY - 20) + "px";
-    tooltip.textContent = sotto.dati.paese + "\n" + sotto.dati.periodo + " · " +
-      sotto.dati.morti.toLocaleString("it-IT") + " morti stimati";
+  const tip = document.getElementById('tooltip');
+  if (hovered) {
+    cursor('pointer');
+    tip.style.display = 'block';
+    tip.style.left = (mouseX + 12) + 'px';
+    tip.style.top = (mouseY - 20) + 'px';
+    tip.textContent = `${hovered.paese}\n${hovered.periodo} · ${formatta(hovered.mortalita)} morti stimati`;
   } else {
-    cursor("default");
-    tooltip.style.display = "none";
+    cursor('default');
+    tip.style.display = 'none';
   }
 }
 
-// Clic su un cerchio: apro la pagina di dettaglio di quella riga
 function mousePressed(event) {
-  if (pagina !== "insieme" || sotto === null) return;
-  if (event.target.tagName !== "CANVAS") return;   // clic su un pulsante: non faccio nulla
-  window.location.href = "dettaglio.html?riga=" + sotto.dati.riga + "&continente=" + filtro;
+  if (event && event.target && event.target.tagName !== 'CANVAS') return;
+  if (!hovered) return;
+  selected = hovered;
+  mostraCard(selected);
 }
 
+function mostraCard(e) {
+  document.getElementById('card-country').innerText = e.paese;
+  document.getElementById('card-period').innerText = e.periodo;
+  document.getElementById('card-continent').innerText = e.continente ? e.continente.charAt(0).toUpperCase() + e.continente.slice(1) : 'n.d.';
+  document.getElementById('card-duration').innerText = e.durata === null ? 'n.d.' : `${e.durata} anni`;
+  document.getElementById('card-mortality').innerText = formatta(e.mortalita);
+  document.getElementById('card-range').innerText = `${formatta(e.minimo)} – ${formatta(e.massimo)}`;
+  document.getElementById('card-source').innerText = e.fonte || 'n.d.';
+  document.getElementById('info-card').style.display = 'block';
+}
 
-// ---------- 8. FINESTRA ----------
-// Se cambio la dimensione della finestra, ricalcolo la griglia
+function chiudiCard() {
+  document.getElementById('info-card').style.display = 'none';
+  selected = null;
+}
+
 function windowResized() {
   resizeCanvas(windowWidth, windowHeight);
-  if (errore === "" && pagina === "insieme") creaGriglia();
+  disponiCerchi();
+}
+
+// ---------- PARSER CSV (campi tra virgolette inclusi) ----------
+function parseCSV(testo) {
+  const righe = [];
+  let campo = '', riga = [], virgolette = false;
+  for (let i = 0; i < testo.length; i++) {
+    const c = testo[i];
+    if (virgolette) {
+      if (c === '"' && testo[i + 1] === '"') { campo += '"'; i++; }
+      else if (c === '"') virgolette = false;
+      else campo += c;
+    } else if (c === '"') {
+      virgolette = true;
+    } else if (c === ',') {
+      riga.push(campo); campo = '';
+    } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && testo[i + 1] === '\n') i++;
+      riga.push(campo); righe.push(riga); riga = []; campo = '';
+    } else {
+      campo += c;
+    }
+  }
+  if (campo !== '' || riga.length > 0) { riga.push(campo); righe.push(riga); }
+
+  const [intestazione, ...corpo] = righe.filter(r => !(r.length === 1 && r[0] === ''));
+  return corpo.map(r => {
+    const o = {};
+    intestazione.forEach((nome, i) => { o[nome.trim()] = (r[i] || '').trim(); });
+    return o;
+  });
 }

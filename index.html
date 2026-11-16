@@ -4,28 +4,26 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Carestie nel mondo: visione d'insieme</title>
-    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" type="text/css" href="style.css" />
     <script src="libraries/p5.min.js"></script>
   </head>
-  <!-- data-pagina dice al file JavaScript quale pagina è -->
-  <body data-pagina="insieme">
+  <body>
     <div id="tooltip" class="tooltip"></div>
 
-    <!-- Filtro per continente: cambia il parametro ?continente= -->
-    <nav class="filtri" id="filtri">
-      <a href="index.html?continente=tutti" data-c="tutti">Tutti</a>
-      <a href="index.html?continente=africa" data-c="africa">Africa</a>
-      <a href="index.html?continente=asia" data-c="asia">Asia</a>
-      <a href="index.html?continente=europe" data-c="europe">Europa</a>
-      <a href="index.html?continente=america" data-c="america">America</a>
-    </nav>
-    <script>
-      setTimeout(function () {
-        if (!document.querySelector('canvas')) {
-          document.getElementById('avviso').style.display = 'flex';
-        }
-      }, 4000);
-    </script>
-    <script src="js/sketch.js"></script>
+    <div id="info-card" class="info-card" role="dialog" aria-live="polite">
+      <button id="close-btn" aria-label="Chiudi">&times;</button>
+      <h2 id="card-country">Paese</h2>
+      <dl>
+        <dt>Periodo</dt>           <dd id="card-period">-</dd>
+        <dt>Continente</dt>        <dd id="card-continent">-</dd>
+        <dt>Durata</dt>            <dd id="card-duration">-</dd>
+        <dt>Mortalità stimata</dt> <dd id="card-mortality">-</dd>
+        <dt>Intervallo</dt>        <dd id="card-range">-</dd>
+        <dt>Fonte</dt>             <dd id="card-source">-</dd>
+      </dl>
+    </div>
+
+    <script src="assets/famines-data.js"></script>
+    <script src="sketch.js"></script>
   </body>
 </html>
