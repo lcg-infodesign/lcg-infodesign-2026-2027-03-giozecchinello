@@ -1,18 +1,29 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="it">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
-    <title>Sketch</title>
-
-    <link rel="stylesheet" type="text/css" href="style.css">
-
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Carestie nel mondo: visione d'insieme</title>
+    <link rel="stylesheet" type="text/css" href="style.css" />
     <script src="libraries/p5.min.js"></script>
-    <script src="libraries/p5.sound.min.js"></script>
   </head>
-
   <body>
+    <div id="tooltip" class="tooltip"></div>
+
+    <div id="info-card" class="info-card" role="dialog" aria-live="polite">
+      <button id="close-btn" aria-label="Chiudi">&times;</button>
+      <h2 id="card-country">Paese</h2>
+      <dl>
+        <dt>Periodo</dt>           <dd id="card-period">-</dd>
+        <dt>Continente</dt>        <dd id="card-continent">-</dd>
+        <dt>Durata</dt>            <dd id="card-duration">-</dd>
+        <dt>Mortalità stimata</dt> <dd id="card-mortality">-</dd>
+        <dt>Intervallo</dt>        <dd id="card-range">-</dd>
+        <dt>Fonte</dt>             <dd id="card-source">-</dd>
+      </dl>
+    </div>
+
+    <script src="assets/famines-data.js"></script>
     <script src="sketch.js"></script>
   </body>
 </html>
